@@ -5,8 +5,9 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 
-import { Input } from './input.js';
-import { MAP } from './config.js';
+import { Input, IS_TOUCH } from './input.js';
+import { setupTouchControls, showTouchUI } from './touch.js';
+import { tryMove, BOUNDS } from './collision.js';
 import { createPlayer, animatePlayerWalk, setPlayerSkydivePose } from './entities/player.js';
 import { createVehicle, updateVehicle } from './entities/vehicle.js';
 import { createPlane, createParachute } from './entities/plane.js';
@@ -30,24 +31,26 @@ const carName = document.getElementById('car-name');
 const promptEl = document.getElementById('prompt');
 const minimapCv = document.getElementById('minimap-canvas');
 const minimapCtx = minimapCv.getContext('2d');
+const pauseMenu = document.getElementById('pause-menu');
 
 // =====================================================
 // Renderer
 // =====================================================
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, IS_TOUCH ? 1.5 : 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !IS_TOUCH; // disable shadows on mobile for perf
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.75;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 // =====================================================
-// Scene state
+// State
 // =====================================================
 const state = {
   phase: 'menu',          // menu | intro | world
+  paused: false,
   introPhase: 'plane',    // plane | falling | parachute | landed
   introTimer: 0,
   waitingJump: false,
@@ -57,11 +60,11 @@ const state = {
   plane: null,
   vehicles: [],
   npcs: [],
-  vehicle: null,           // current driven vehicle
+  vehicle: null,
   water: null,
 
   yaw: 0,
-  pitch: -0.15,
+  pitch: -0.18,
   velocity: new THREE.Vector3(),
 };
 
@@ -81,16 +84,15 @@ window.addEventListener('resize', () => {
 });
 
 // =====================================================
-// Build the world (used both during intro and gameplay)
+// Build the world
 // =====================================================
 function buildWorld() {
   scene = new THREE.Scene();
 
-  // ------- Sky -------
+  // Sky
   const sky = new Sky();
   sky.scale.setScalar(10000);
   scene.add(sky);
-
   const skyU = sky.material.uniforms;
   skyU['turbidity'].value = 8;
   skyU['rayleigh'].value = 1.4;
@@ -103,50 +105,41 @@ function buildWorld() {
   sun.setFromSphericalCoords(1, phi, theta);
   skyU['sunPosition'].value.copy(sun);
 
-  // ------- Lights -------
-  const ambient = new THREE.AmbientLight(0xffeedd, 0.4);
-  scene.add(ambient);
+  // Lights
+  scene.add(new THREE.AmbientLight(0xffeedd, 0.5));
 
-  const dir = new THREE.DirectionalLight(0xfff2dd, 1.4);
-  const sunPos3 = new THREE.Vector3().copy(sun).multiplyScalar(150);
-  dir.position.copy(sunPos3);
+  const dir = new THREE.DirectionalLight(0xfff2dd, 1.3);
+  dir.position.copy(sun).multiplyScalar(150);
   dir.target.position.set(0, 0, 0);
-  dir.castShadow = true;
-  dir.shadow.mapSize.set(2048, 2048);
-  dir.shadow.camera.left = -160;
-  dir.shadow.camera.right = 160;
-  dir.shadow.camera.top = 160;
-  dir.shadow.camera.bottom = -160;
-  dir.shadow.camera.near = 0.5;
-  dir.shadow.camera.far = 500;
-  dir.shadow.bias = -0.0005;
+  if (!IS_TOUCH) {
+    dir.castShadow = true;
+    dir.shadow.mapSize.set(2048, 2048);
+    dir.shadow.camera.left = -160;
+    dir.shadow.camera.right = 160;
+    dir.shadow.camera.top = 160;
+    dir.shadow.camera.bottom = -160;
+    dir.shadow.camera.near = 0.5;
+    dir.shadow.camera.far = 500;
+    dir.shadow.bias = -0.0005;
+  }
   scene.add(dir);
   scene.add(dir.target);
 
-  const hemi = new THREE.HemisphereLight(0x88bbee, 0x553322, 0.4);
-  scene.add(hemi);
+  scene.add(new THREE.HemisphereLight(0x88bbee, 0x553322, 0.4));
 
-  // ------- Fog -------
   scene.fog = new THREE.Fog(0xc8d8e0, 220, 700);
 
-  // ------- Ground & roads -------
   scene.add(createGround(600));
   scene.add(createRoads());
-
-  // ------- Buildings -------
   scene.add(createBuildings());
 
-  // ------- Water (fountain pool) -------
   state.water = createWater(scene, sun);
   scene.add(state.water);
 
-  // ------- Palm trees -------
-  scatterPalms(scene, 90, 230);
+  scatterPalms(scene, IS_TOUCH ? 50 : 90, 230);
 
-  // ------- NPCs -------
-  state.npcs = spawnNPCs(scene, 30);
+  state.npcs = spawnNPCs(scene, IS_TOUCH ? 18 : 30);
 
-  // ------- Vehicles -------
   const spawns = [
     { type: 'dacia',        x: 14,  z: 0,   r: 0 },
     { type: 'dacia',        x: -16, z: 22,  r: Math.PI / 6 },
@@ -170,7 +163,7 @@ function buildWorld() {
 }
 
 // =====================================================
-// Intro skydive sequence
+// Intro: skydive
 // =====================================================
 function startIntro() {
   if (!scene) buildWorld();
@@ -179,18 +172,15 @@ function startIntro() {
   gameCamera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 2000);
   currentCamera = introCamera;
 
-  // Plane (high above the campus)
   state.plane = createPlane();
   state.plane.position.set(-200, 220, 30);
   scene.add(state.plane);
 
-  // Player on the plane belly
   state.player = createPlayer();
   state.player.position.copy(state.plane.position);
   state.player.position.y -= 1.5;
   scene.add(state.player);
 
-  // Parachute (initially hidden; attached to player)
   state.parachute = createParachute();
   state.parachute.visible = false;
   state.player.add(state.parachute);
@@ -201,6 +191,9 @@ function startIntro() {
   state.waitingJump = false;
   state.velocity.set(0, 0, 0);
 
+  // Show touch UI for intro (so they can jump on mobile)
+  if (IS_TOUCH) showTouchUI(true);
+
   setSubtitle('فــــــاس · الحي الجامعي');
   setTimeout(() => {
     if (state.phase === 'intro' && state.introPhase === 'plane') {
@@ -209,7 +202,8 @@ function startIntro() {
   }, 2400);
   setTimeout(() => {
     if (state.phase === 'intro' && state.introPhase === 'plane') {
-      setSubtitle('اضغط <kbd>SPACE</kbd> للقفز من الطيارة!');
+      const hint = IS_TOUCH ? 'اضغط زر <span class="kbd">↑</span> للقفز!' : 'اضغط <kbd>SPACE</kbd> للقفز!';
+      setSubtitle(hint);
       state.waitingJump = true;
     }
   }, 5000);
@@ -218,7 +212,6 @@ function startIntro() {
 function updateIntro(dt) {
   state.introTimer += dt;
 
-  // Spin propeller
   if (state.plane?.userData?.propeller) {
     state.plane.userData.propeller.rotation.x += 30 * dt;
   }
@@ -227,19 +220,18 @@ function updateIntro(dt) {
     state.plane.position.x += 28 * dt;
     state.player.position.copy(state.plane.position);
     state.player.position.y -= 1.5;
-    state.player.rotation.set(0, Math.PI / 2, 0); // face along +X with plane
+    state.player.rotation.set(0, Math.PI / 2, 0);
 
-    // Cinematic side view
     const camOff = new THREE.Vector3(15, 6, 30);
     introCamera.position.copy(state.plane.position).add(camOff);
     introCamera.lookAt(state.plane.position);
 
-    // Auto-jump after 12 seconds
     if (state.introTimer > 12 || (state.waitingJump && Input.wasPressed(' '))) {
       state.introPhase = 'falling';
       state.introTimer = 0;
       state.velocity.set(0, -2, 0);
-      setSubtitle('AAAA! اضغط <kbd>SPACE</kbd> لفتح المظلة');
+      const hint = IS_TOUCH ? 'اضغط <span class="kbd">↑</span> لفتح المظلة' : 'اضغط <kbd>SPACE</kbd> لفتح المظلة';
+      setSubtitle('AAAA! ' + hint);
       setPlayerSkydivePose(state.player, true);
     }
   } else if (state.introPhase === 'falling') {
@@ -249,27 +241,21 @@ function updateIntro(dt) {
     state.player.position.y += state.velocity.y * dt;
     state.player.position.z += state.velocity.z * dt;
 
-    // Plane keeps cruising away
     state.plane.position.x += 28 * dt;
 
-    // Camera follows player from above-behind
     const camOff = new THREE.Vector3(0, 5, -10);
     const camTarget = state.player.position.clone().add(camOff);
     introCamera.position.lerp(camTarget, 0.18);
     introCamera.lookAt(state.player.position);
 
-    // Slight tumble / rotation
     state.player.rotation.y += dt * 0.6;
 
-    // Open parachute
     if (Input.wasPressed(' ') && state.player.position.y > 25) {
       openParachute();
     } else if (state.player.position.y < 60) {
-      // auto open
       openParachute();
     }
   } else if (state.introPhase === 'parachute') {
-    // Steerable descent
     let dx = 0, dz = 0;
     if (Input.isDown('w')) dz += 1;
     if (Input.isDown('s')) dz -= 1;
@@ -286,15 +272,11 @@ function updateIntro(dt) {
     state.player.position.y += state.velocity.y * dt;
     state.player.position.z += state.velocity.z * dt;
 
-    // Face direction of travel
     if (len > 0) {
       state.player.rotation.y = Math.atan2(state.velocity.x, state.velocity.z);
     }
-
-    // Slight sway
     state.player.rotation.z = Math.sin(state.introTimer * 1.5) * 0.04;
 
-    // Camera
     const camOff = new THREE.Vector3(
       Math.sin(state.player.rotation.y + Math.PI) * 12,
       8,
@@ -304,7 +286,6 @@ function updateIntro(dt) {
     introCamera.position.lerp(camTarget, 0.12);
     introCamera.lookAt(state.player.position);
 
-    // Land
     if (state.player.position.y <= 0.05) {
       land();
     }
@@ -317,7 +298,8 @@ function openParachute() {
   state.velocity.y = -5.5;
   state.player.rotation.set(0, state.player.rotation.y, 0);
   setPlayerSkydivePose(state.player, false);
-  setSubtitle('المظلة مفتوحة! تحكم بـ <kbd>WASD</kbd>');
+  const hint = IS_TOUCH ? 'تحكم بالعصا اليسرى' : 'تحكم بـ <kbd>WASD</kbd>';
+  setSubtitle('المظلة مفتوحة! ' + hint);
 }
 
 function land() {
@@ -327,39 +309,48 @@ function land() {
   state.introPhase = 'landed';
   setPlayerSkydivePose(state.player, false);
 
-  setSubtitle('وصلت لفاس! استكشف الحي الجامعي');
-  setTimeout(() => hideSubtitle(), 4500);
-
-  // Switch to gameplay
   state.phase = 'world';
   currentCamera = gameCamera;
   hud.classList.remove('hidden');
+  if (IS_TOUCH) showTouchUI(true);
 
-  // Camera in place
+  // Camera: behind player
   state.yaw = 0;
   state.pitch = -0.18;
   updateCamera(0);
 
-  // Hint to click for mouselook
+  setSubtitle('وصلت لفاس! استكشف الحي الجامعي 🇲🇦');
+  setTimeout(() => hideSubtitle(), 4500);
+
   setTimeout(() => {
-    if (state.phase === 'world' && !Input.locked) {
-      setSubtitle('اضغط على الشاشة لتحريك الكاميرا 🖱');
-      setTimeout(() => hideSubtitle(), 4000);
+    if (state.phase === 'world' && !state.paused) {
+      const hint = IS_TOUCH
+        ? 'العصا للحركة · اسحب الشاشة للكاميرا'
+        : 'انقر على الشاشة لتفعيل الفأرة';
+      setSubtitle(hint);
+      setTimeout(() => hideSubtitle(), 5000);
     }
   }, 5000);
 }
 
 // =====================================================
-// Gameplay (open world)
+// Gameplay
 // =====================================================
 function updateWorld(dt) {
+  if (state.paused) return;
+
   if (state.vehicle) updateDriving(dt);
   else updateOnFoot(dt);
 
-  // Mouse camera control
+  // Camera rotation
   const m = Input.consumeMouse();
-  state.yaw -= m.x * 0.0028;
-  state.pitch -= m.y * 0.0028;
+  if (state.vehicle) {
+    // While driving, only allow pitch adjustment (no yaw)
+    state.pitch -= m.y * 0.0028;
+  } else {
+    state.yaw -= m.x * 0.0028;
+    state.pitch -= m.y * 0.0028;
+  }
   state.pitch = Math.max(-1.2, Math.min(0.5, state.pitch));
 
   updateCamera(dt);
@@ -370,45 +361,61 @@ function updateWorld(dt) {
 function updateOnFoot(dt) {
   speedo.classList.add('hidden');
 
-  // Movement input — relative to camera yaw
+  // Read movement (keyboard OR joystick)
   let mx = 0, mz = 0;
   if (Input.isDown('w')) mz += 1;
   if (Input.isDown('s')) mz -= 1;
   if (Input.isDown('a')) mx -= 1;
   if (Input.isDown('d')) mx += 1;
 
-  const running = Input.isDown('shift');
-  const speed = running ? 7 : 3.2;
+  // Joystick analog (overrides if larger)
+  const ax = Input.touchAxis.x;
+  const ay = Input.touchAxis.y;
+  const aLen = Math.hypot(ax, ay);
+  if (aLen > 0.15) {
+    mx = ax;
+    mz = -ay;  // joystick Y up = forward
+  }
 
   const len = Math.hypot(mx, mz);
   let actualSpeed = 0;
+  const intensity = Math.min(1, len);
+  const running = Input.isDown('shift');
+  const baseSpeed = running ? 7 : 3.2;
+  const speed = baseSpeed * intensity;
 
-  if (len > 0) {
-    mx /= len; mz /= len;
+  if (len > 0.05) {
+    const inv = 1 / Math.max(len, 0.0001);
+    const nx = mx * inv;
+    const nz = mz * inv;
     const fwd = new THREE.Vector3(Math.sin(state.yaw), 0, Math.cos(state.yaw));
     const right = new THREE.Vector3(Math.sin(state.yaw + Math.PI / 2), 0, Math.cos(state.yaw + Math.PI / 2));
     const move = new THREE.Vector3();
-    move.addScaledVector(fwd, mz);
-    move.addScaledVector(right, mx);
+    move.addScaledVector(fwd, nz);
+    move.addScaledVector(right, nx);
     move.normalize().multiplyScalar(speed * dt);
-    state.player.position.add(move);
+
+    // Apply collision-aware movement
+    const result = tryMove(
+      state.player.position.x, state.player.position.z,
+      state.player.position.x + move.x, state.player.position.z + move.z,
+      0.55, BOUNDS.walk
+    );
+    state.player.position.x = result.x;
+    state.player.position.z = result.z;
     state.player.rotation.y = Math.atan2(move.x, move.z);
     actualSpeed = speed;
   }
 
   state.player.position.y = 0;
-
-  // Boundary
-  state.player.position.x = Math.max(-MAP.walkableRadius, Math.min(MAP.walkableRadius, state.player.position.x));
-  state.player.position.z = Math.max(-MAP.walkableRadius, Math.min(MAP.walkableRadius, state.player.position.z));
-
   animatePlayerWalk(state.player, actualSpeed, dt);
 
-  // Nearest vehicle prompt
+  // Vehicle prompt
   const near = findNearestVehicle(state.player.position, 4);
   if (near) {
     promptEl.classList.remove('hidden');
-    promptEl.innerHTML = `اضغط <kbd>E</kbd> للركوب · <strong style="color:#FFD700">${near.userData.config.name}</strong>`;
+    const tag = IS_TOUCH ? '<span class="kbd">E</span>' : '<kbd>E</kbd>';
+    promptEl.innerHTML = `اضغط ${tag} للركوب · <strong style="color:#FFD700">${near.userData.config.name}</strong>`;
     if (Input.wasPressed('e')) enterVehicle(near);
   } else {
     promptEl.classList.add('hidden');
@@ -418,17 +425,33 @@ function updateOnFoot(dt) {
 function updateDriving(dt) {
   speedo.classList.remove('hidden');
 
+  // Save current pos for collision rollback
+  const prevX = state.vehicle.position.x;
+  const prevZ = state.vehicle.position.z;
+
   updateVehicle(state.vehicle, Input, dt);
 
-  // boundary
-  state.vehicle.position.x = Math.max(-MAP.driveableRadius, Math.min(MAP.driveableRadius, state.vehicle.position.x));
-  state.vehicle.position.z = Math.max(-MAP.driveableRadius, Math.min(MAP.driveableRadius, state.vehicle.position.z));
+  // Collision check on new position
+  const c = state.vehicle.userData.config;
+  const carRadius = Math.max(c.width, c.length) * 0.45;
 
-  // Player sits in driver seat (hidden, but still moved with car)
+  const result = tryMove(
+    prevX, prevZ,
+    state.vehicle.position.x, state.vehicle.position.z,
+    carRadius, BOUNDS.drive
+  );
+  state.vehicle.position.x = result.x;
+  state.vehicle.position.z = result.z;
+
+  // If we hit something, kill the speed (so user has to back up)
+  if (result.blocked) {
+    state.vehicle.userData.speed *= 0.2;
+  }
+
+  // Player follows the car (hidden)
   state.player.position.copy(state.vehicle.position);
   state.player.rotation.copy(state.vehicle.rotation);
 
-  // Speed display
   const kmh = Math.round(Math.abs(state.vehicle.userData.speed) * 3.6);
   speedValue.textContent = kmh;
   carName.textContent = state.vehicle.userData.config.name;
@@ -452,14 +475,19 @@ function enterVehicle(v) {
   state.vehicle = v;
   state.player.visible = false;
   promptEl.classList.add('hidden');
+  // Reset yaw so camera goes behind car immediately
+  state.yaw = 0;
+  state.pitch = -0.2;
 }
 
 function exitVehicle() {
   if (!state.vehicle) return;
-  // Place player to the side
-  const exitOffset = new THREE.Vector3(2.2, 0, 0).applyQuaternion(state.vehicle.quaternion);
-  state.player.position.copy(state.vehicle.position).add(exitOffset);
-  state.player.position.y = 0;
+  const exitOffset = new THREE.Vector3(2.4, 0, 0).applyQuaternion(state.vehicle.quaternion);
+  let ex = state.vehicle.position.x + exitOffset.x;
+  let ez = state.vehicle.position.z + exitOffset.z;
+  // Make sure exit point is clear
+  const test = tryMove(state.vehicle.position.x, state.vehicle.position.z, ex, ez, 0.6, BOUNDS.walk);
+  state.player.position.set(test.x, 0, test.z);
   state.player.rotation.set(0, state.vehicle.rotation.y, 0);
   state.player.visible = true;
   state.vehicle = null;
@@ -468,13 +496,16 @@ function exitVehicle() {
 function updateCamera() {
   const target = state.vehicle ? state.vehicle.position : state.player.position;
 
-  let yaw = state.yaw;
-  let dist = state.vehicle ? 10 : 5;
-  let height = state.vehicle ? 4.5 : 3.0;
-
-  // For driving, camera follows the car's heading mostly
+  let yaw, dist, height;
   if (state.vehicle) {
-    yaw = state.vehicle.rotation.y + state.yaw * 0.4;
+    // ALWAYS behind the car
+    yaw = state.vehicle.rotation.y;
+    dist = 10;
+    height = 4.5;
+  } else {
+    yaw = state.yaw;
+    dist = 5;
+    height = 3.0;
   }
 
   const offset = new THREE.Vector3(
@@ -484,10 +515,10 @@ function updateCamera() {
   );
 
   const desired = target.clone().add(offset);
-  gameCamera.position.lerp(desired, 0.18);
+  gameCamera.position.lerp(desired, state.vehicle ? 0.12 : 0.2);
 
   const lookAt = target.clone();
-  lookAt.y += state.vehicle ? 1.0 : 1.5;
+  lookAt.y += state.vehicle ? 1.2 : 1.5;
   gameCamera.lookAt(lookAt);
 }
 
@@ -499,19 +530,15 @@ function drawMinimap() {
   const W = 160, H = 160;
   ctx.clearRect(0, 0, W, H);
 
-  // Background (grass)
   ctx.fillStyle = '#3a5230';
   ctx.fillRect(0, 0, W, H);
 
-  // World bounds: ~280 x 280 -> 160px diameter
   const scale = 160 / 280;
   const px = state.player.position.x;
   const pz = state.player.position.z;
-
   const cx = W / 2 - px * scale;
   const cz = H / 2 + pz * scale;
 
-  // Roads
   ctx.fillStyle = '#3a3a3e';
   ctx.fillRect(cx - 140 * scale, cz - 4, 280 * scale, 8);
   ctx.fillRect(cx - 4, cz - 140 * scale, 8, 280 * scale);
@@ -520,22 +547,19 @@ function drawMinimap() {
   ctx.fillRect(cx + 60 * scale - 3, cz - 140 * scale, 6, 280 * scale);
   ctx.fillRect(cx - 60 * scale - 3, cz - 140 * scale, 6, 280 * scale);
 
-  // Buildings
   const bld = [
     [30, 30, 18, 30], [-30, 30, 18, 30], [30, -30, 18, 30], [-30, -30, 18, 30],
     [95, 30, 24, 18], [-95, -30, 28, 18], [95, -90, 28, 28], [-95, 90, 22, 22],
-    [0, -110, 36, 14], [0, 100, 20, 16],
+    [0, -110, 36, 14], [0, 100, 22, 18],
   ];
   ctx.fillStyle = '#c8b89a';
   for (const [bx, bz, bw, bd] of bld) {
     ctx.fillRect(cx + bx * scale - bw * scale / 2, cz - bz * scale - bd * scale / 2, bw * scale, bd * scale);
   }
 
-  // Pool
   ctx.fillStyle = '#1a4a6e';
   ctx.fillRect(cx - 12 * scale, cz - 12 * scale, 24 * scale, 24 * scale);
 
-  // Vehicles (yellow dots)
   ctx.fillStyle = '#FFD700';
   for (const v of state.vehicles) {
     if (v === state.vehicle) continue;
@@ -544,7 +568,6 @@ function drawMinimap() {
     ctx.fill();
   }
 
-  // Player (red triangle, always centered)
   ctx.save();
   ctx.translate(W / 2, H / 2);
   const heading = state.vehicle ? state.vehicle.rotation.y : state.player.rotation.y;
@@ -563,7 +586,7 @@ function drawMinimap() {
 }
 
 // =====================================================
-// Subtitle helpers
+// Subtitles
 // =====================================================
 function setSubtitle(html) {
   subtitle.innerHTML = html;
@@ -574,6 +597,26 @@ function hideSubtitle() {
 }
 
 // =====================================================
+// Pause / Exit
+// =====================================================
+function pauseGame() {
+  if (state.phase !== 'world') return;
+  state.paused = true;
+  pauseMenu.classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+function resumeGame() {
+  state.paused = false;
+  pauseMenu.classList.add('hidden');
+}
+
+function exitToMenu() {
+  // Simplest reliable reset: full reload
+  window.location.reload();
+}
+
+// =====================================================
 // Main loop
 // =====================================================
 let last = performance.now();
@@ -581,6 +624,12 @@ function tick() {
   const now = performance.now();
   const dt = Math.min((now - last) / 1000, 0.1);
   last = now;
+
+  // ESC toggles pause during gameplay
+  if (state.phase === 'world' && Input.wasPressed('escape')) {
+    if (state.paused) resumeGame();
+    else pauseGame();
+  }
 
   if (state.phase === 'intro') updateIntro(dt);
   else if (state.phase === 'world') updateWorld(dt);
@@ -594,12 +643,11 @@ function tick() {
 }
 
 // =====================================================
-// Menu wiring
+// Wiring
 // =====================================================
 document.getElementById('btn-start').addEventListener('click', () => {
   menu.classList.add('hidden');
   loading.classList.remove('hidden');
-  // Build world during loading
   setTimeout(() => {
     if (!scene) buildWorld();
     setTimeout(() => {
@@ -621,11 +669,22 @@ document.querySelectorAll('.close-panel').forEach(btn => {
   });
 });
 
-// Click canvas to engage mouse-look during gameplay
+// Pause / exit wiring
+document.getElementById('btn-pause').addEventListener('click', pauseGame);
+document.getElementById('btn-resume').addEventListener('click', resumeGame);
+document.getElementById('btn-exit').addEventListener('click', exitToMenu);
+
+// Click canvas to engage mouse-look (PC only)
 canvas.addEventListener('click', () => {
-  if (state.phase === 'world' && !Input.locked) {
+  if (!IS_TOUCH && state.phase === 'world' && !state.paused && !Input.locked) {
     canvas.requestPointerLock();
   }
 });
+
+// Wire up touch controls (no-op if not on touch device)
+setupTouchControls(canvas);
+
+// Hide touch UI on desktop
+if (!IS_TOUCH) showTouchUI(false);
 
 tick();
