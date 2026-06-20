@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GT47HARRASSE0 — لعبة المغرب</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- ============== MAIN MENU ============== -->
+  <div id="menu" class="overlay">
+    <div class="menu-bg"></div>
+    <div class="menu-deco menu-deco-tl">★</div>
+    <div class="menu-deco menu-deco-tr">★</div>
+    <div class="menu-deco menu-deco-bl">★</div>
+    <div class="menu-deco menu-deco-br">★</div>
+
+    <div class="menu-content">
+      <div class="logo-wrapper">
+        <div class="logo-tag">◆ HARRASSE STUDIOS PRESENTS ◆</div>
+        <h1 class="game-logo">
+          <span class="logo-gt">GT</span><span class="logo-num">47</span><span class="logo-harrasse">HARRASSE</span><span class="logo-zero">0</span>
+        </h1>
+        <div class="logo-sub">— الحي الجامعي · فــاس —</div>
+        <div class="logo-flag">
+          <span class="flag-line"></span>
+          <span class="flag-star">★</span>
+          <span class="flag-line"></span>
+        </div>
+      </div>
+
+      <div class="menu-buttons">
+        <button id="btn-start" class="menu-btn primary">
+          <span class="btn-icon">▶</span> إبدأ اللعبة
+        </button>
+        <button id="btn-controls" class="menu-btn">⌨ التحكم</button>
+        <button id="btn-credits" class="menu-btn">⭐ الفريق</button>
+      </div>
+
+      <div class="version">v0.1 · PROTOTYPE · صنع في المغرب 🇲🇦</div>
+    </div>
+  </div>
+
+  <!-- ============== LOADING ============== -->
+  <div id="loading" class="overlay hidden">
+    <div class="loader-content">
+      <div class="loader-logo">GT47HARRASSE0</div>
+      <div class="loader-bar"><div class="loader-fill"></div></div>
+      <div class="loader-text">تحميل المغرب...</div>
+    </div>
+  </div>
+
+  <!-- ============== CONTROLS PANEL ============== -->
+  <div id="controls-panel" class="overlay hidden">
+    <div class="panel">
+      <h2>التحكم</h2>
+      <ul class="controls-list">
+        <li><kbd>W A S D</kbd> — التنقل</li>
+        <li><kbd>SHIFT</kbd> — الجري</li>
+        <li><kbd>SPACE</kbd> — قفز / فرامل اليد</li>
+        <li><kbd>E</kbd> — ركوب / نزول السيارة</li>
+        <li><kbd>الفأرة</kbd> — تحريك الكاميرا</li>
+        <li><kbd>ESC</kbd> — تحرير الفأرة</li>
+      </ul>
+      <button class="menu-btn close-panel">رجوع</button>
+    </div>
+  </div>
+
+  <!-- ============== CREDITS PANEL ============== -->
+  <div id="credits-panel" class="overlay hidden">
+    <div class="panel">
+      <h2>HARRASSE STUDIOS</h2>
+      <p class="credits">
+        <strong>GT47HARRASSE0</strong><br>
+        لعبة من تصميم وتطوير<br>
+        <strong style="color:#FFD700">★ HARRASSE STUDIOS ★</strong><br><br>
+        — صنع في المغرب 🇲🇦 —<br>
+        فاس · الحي الجامعي
+      </p>
+      <button class="menu-btn close-panel">رجوع</button>
+    </div>
+  </div>
+
+  <!-- ============== HUD ============== -->
+  <div id="hud" class="hidden">
+    <div class="hud-top-left">
+      <div class="hud-brand">HARRASSE</div>
+      <div class="hud-location" id="location-text">📍 الحي الجامعي · فاس</div>
+    </div>
+
+    <div class="hud-bottom-right">
+      <div class="speedo hidden" id="speedo">
+        <div class="speedo-num" id="speed-value">0</div>
+        <div class="speedo-unit">km/h</div>
+        <div class="speedo-car" id="car-name">DACIA LOGAN</div>
+      </div>
+    </div>
+
+    <div class="hud-bottom-left">
+      <div class="minimap" id="minimap">
+        <canvas id="minimap-canvas" width="160" height="160"></canvas>
+        <div class="minimap-label">فــاس</div>
+      </div>
+    </div>
+
+    <div class="hud-prompt hidden" id="prompt">
+      اضغط <kbd>E</kbd> للركوب
+    </div>
+  </div>
+
+  <!-- ============== SUBTITLES ============== -->
+  <div id="subtitle" class="hidden"></div>
+
+  <!-- ============== IMPORTS ============== -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
